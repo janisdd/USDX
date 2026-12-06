@@ -82,16 +82,28 @@ begin
     if UseName then
       devName := PChar(Name);
 
-    DevID := SDL_OpenAudioDevice(devName, 1, @spec, @spec, 0);
+    // Keep S16 + channel count fixed so the callback matches AudioFormat.
+    // Frequency may follow the device; SDL resamples. Do not allow format or
+    // channel changes — format change would deliver S32 as if it were S16
+    // (mic 1 appears on channels 1+2), and channel change/upmix fakes inputs.
+    DevID := SDL_OpenAudioDevice(devName, 1, @spec, @spec,
+        SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
     if DevID > 0 then
     begin
+      if spec.freq <> Round(AudioFormat.SampleRate) then
+        AudioFormat.SampleRate := spec.freq;
+      Log.LogStatus('InputDevice "' + Name + '" capture ' +
+          IntToStr(spec.channels) + 'ch ' + IntToStr(spec.freq) + 'Hz', 'SDL');
       if Ini.InputDeviceConfig[CfgIndex].Latency > 0 then
         Log.LogStatus('InputDevice "' + Name + '" opened with ' +
                       IntToStr(spec.samples) + ' samples (' +
                       IntToStr(round(spec.samples * 1000 / spec.freq)) +
                       'ms) buffer', 'SDL');
       SDL_PauseAudioDevice(DevID, 0);
-    end;
+    end
+    else
+      Log.LogError('InputDevice "' + Name + '" open failed: ' +
+          string(SDL_GetError()), 'SDL');
   end;
 
   Result := (DevID > 0);
@@ -131,6 +143,7 @@ var
   dev:          TSDL_AudioDeviceID;
   channels:     integer;
   freq:         integer;
+  allowed:      integer;
 begin
   Result := false;
 
@@ -158,11 +171,14 @@ begin
     // convert e.g. 48 kHz to 44.1 kHz). URecord handles any rate.
     // Needs SDL >= 2.0.16 at runtime; older SDL and backends without format
     // info (ALSA, DirectSound) keep the old behaviour.
-    channels := 0;
+    // SDL_AUDIO_CHANNELS overrides autodetection (and is applied by SDL itself
+    // when desired channels is 0). Prefer an explicit integer here so we can
+    // also lock the open against channel renegotiation below.
+    channels := StrToIntDef(GetEnvironmentVariable('SDL_AUDIO_CHANNELS'), 0);
     freq := 44100;
     if SDLGetAudioDeviceSpec(i, true, spec) then
     begin
-      if (GetEnvironmentVariable('SDL_AUDIO_CHANNELS') = '') then
+      if channels = 0 then
         channels := Min(spec.channels, 8); // SDL2 supports at most 8 channels
       if (spec.freq > 0) then
         freq := spec.freq;
@@ -174,9 +190,28 @@ begin
     spec.channels := channels;
     spec.samples := 0;
 
-    dev := SDL_OpenAudioDevice(name, 1, @spec, @spec, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE or SDL_AUDIO_ALLOW_CHANNELS_CHANGE);
+    // Probe what the backend actually captures. Request the native channel
+    // count, but allow renegotiation so we learn the truth. Locking channels
+    // (no ALLOW_CHANNELS_CHANGE) makes SDL upmix (e.g. mono→quad): mic 1 then
+    // appears on channels 1+2 and 3+4 stay silent — looking like "4 channels"
+    // in the UI while only one physical input works.
+    allowed := SDL_AUDIO_ALLOW_FREQUENCY_CHANGE or
+               SDL_AUDIO_ALLOW_FORMAT_CHANGE or
+               SDL_AUDIO_ALLOW_CHANNELS_CHANGE;
+
+    dev := SDL_OpenAudioDevice(name, 1, @spec, @spec, allowed);
     if dev < 1 then
       continue;
+
+    if (channels > 0) and (spec.channels < channels) then
+      Log.LogWarn('InputDevice "' + string(name) + '" reports ' +
+          IntToStr(channels) + 'ch but capture opened as ' +
+          IntToStr(spec.channels) +
+          'ch (SDL would upmix the rest; using real channel count)', 'SDL')
+    else if (channels > 0) and (spec.channels > channels) then
+      Log.LogWarn('InputDevice "' + string(name) + '" opened as ' +
+          IntToStr(spec.channels) + 'ch (device reports ' +
+          IntToStr(channels) + 'ch)', 'SDL');
 
     SDL_CloseAudioDevice(dev);
 

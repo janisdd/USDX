@@ -8,6 +8,8 @@ Thumbs.db
 *.log
 .DS_Store
 
+game_old/
+
 # lazarus project files
 *.o
 *.ppu

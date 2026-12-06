@@ -64,7 +64,7 @@
   PROJECTM_VERSION_RELEASE = 0;
 {$IFEND}
 
-{$UNDEF HavePortaudio}
+{$DEFINE HavePortaudio}
 {$IF Defined(HavePortaudio) and Defined(IncludeConstants)}
   PORTAUDIO_VERSION_MAJOR   = 19;
   PORTAUDIO_VERSION_MINOR   = 0;

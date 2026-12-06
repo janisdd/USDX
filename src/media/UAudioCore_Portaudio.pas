@@ -75,9 +75,11 @@ const
 const
   ApiPreferenceOrder:
 {$IF Defined(MSWINDOWS)}
-    // Note1: Portmixer has no mixer support for paASIO and paWASAPI at the moment
-    // Note2: Windows Default-API is MME, but DirectSound is faster
-    array[0..0] of TPaHostApiTypeId = ( paDirectSound );
+    // Prefer WASAPI so multi-channel interfaces (e.g. UMC404HD) expose all
+    // input channels. DirectSound often only offers stereo. ASIO is next when
+    // a vendor driver is installed; MME/DirectSound remain as fallbacks via
+    // Pa_GetDefaultHostApi() if none of these report devices.
+    array[0..2] of TPaHostApiTypeId = ( paWASAPI, paASIO, paDirectSound );
 {$ELSEIF Defined(DARWIN)}
     array[0..0] of TPaHostApiTypeId = ( paDefaultApi ); // paCoreAudio
 {$ELSEIF Defined(UNIX)}
