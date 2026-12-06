@@ -21,6 +21,7 @@ implementation
 uses
   sdl2,
   ctypes,
+  UMediaCore_SDL,
   math,
   UIni,
   ULog,
@@ -128,10 +129,12 @@ var
   device:       TSDLInputDevice;
   spec:         TSDL_AudioSpec;
   dev:          TSDL_AudioDeviceID;
+  channels:     integer;
+  freq:         integer;
 begin
   Result := false;
 
-  Log.LogInfo('Using ' + SDL_GetCurrentAudioDriver + ' driver', 'SDL');
+  LogSDLAudioInfo(true);
 
   maxDevices := SDL_GetNumAudioDevices(1);
   if maxDevices < 1 then
@@ -147,14 +150,29 @@ begin
     if (name = nil) and (i > 0) then
       break;
 
-    FillChar(spec, SizeOf(spec), 0);
-    with spec do
+    // Request the device's native channel count. With 0, SDL picks stereo and
+    // the sound server downmixes multi-channel interfaces (one mic per channel)
+    // to 2 channels (#594). SDL_AUDIO_CHANNELS still overrides this.
+    // Also request the device's native sample rate, so neither SDL nor the OS
+    // resamples the mic (on Windows, WASAPI's AUTOCONVERTPCM would otherwise
+    // convert e.g. 48 kHz to 44.1 kHz). URecord handles any rate.
+    // Needs SDL >= 2.0.16 at runtime; older SDL and backends without format
+    // info (ALSA, DirectSound) keep the old behaviour.
+    channels := 0;
+    freq := 44100;
+    if SDLGetAudioDeviceSpec(i, true, spec) then
     begin
-      freq := 44100;
-      format := AUDIO_S16SYS;
-      channels := 0; // override with SDL_AUDIO_CHANNELS
-      samples := 0;
+      if (GetEnvironmentVariable('SDL_AUDIO_CHANNELS') = '') then
+        channels := Min(spec.channels, 8); // SDL2 supports at most 8 channels
+      if (spec.freq > 0) then
+        freq := spec.freq;
     end;
+
+    FillChar(spec, SizeOf(spec), 0);
+    spec.freq := freq;
+    spec.format := AUDIO_S16SYS;
+    spec.channels := channels;
+    spec.samples := 0;
 
     dev := SDL_OpenAudioDevice(name, 1, @spec, @spec, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE or SDL_AUDIO_ALLOW_CHANNELS_CHANGE);
     if dev < 1 then
@@ -186,9 +204,7 @@ begin
 
     Log.LogStatus('InputDevice "' + device.Name + '"@' +
         IntToStr(device.AudioFormat.Channels) + 'x' +
-        FloatToStr(device.AudioFormat.SampleRate) + 'Hz ' +
-        'defaults to ' + IntToStr(spec.samples) + ' samples buffer',
-        'SDL');
+        FloatToStr(device.AudioFormat.SampleRate) + 'Hz', 'SDL');
 
     AudioInputProcessor.DeviceList[deviceIndex] := device;
     Inc(deviceIndex);
